@@ -21,6 +21,6 @@ FlashAttention by absorbing bilinear form lookup into dot-product.
 $$\mathbf{l}_j = A \mathbf{c}_{k,j}^{\top} \in \mathbb{R}^{d_c} \quad (1 \le j \le n)$$
 
 $$\mathbf{q}^{\prime}_i = [\mathbf{q}_i; \mathbf{c}_{q,i}] \in \mathbb{R}^{d_k + d_c} \quad \mathbf{k}^{\prime}_j = [\mathbf{k}_j; \sqrt{d_k} \mathbf{l}_j] \in \mathbb{R}^{d_k + d_c} \quad (1 \le i \le m, 1 \le j \le n)$$
-$$S_{ij} = \frac{\mathbf{q}_i \mathbf{k}_j^{\top}}{\sqrt{d_k}} + \mathbf{c}_{q,i} A \mathbf{c}_{k,j}^{\top} = \frac{\mathbf{q}_i \mathbf{k}_j^{\top} + \mathbf{c}_{q,i} \sqrt{d_k} \mathbf{l}_{l,j}^{\top}}{\sqrt{d_k}} = \frac{[\mathbf{q}_i; \mathbf{c}_{q,i}] [\mathbf{k}_j; \mathbf{l}_j]^{\top}}{\sqrt{d_k}} = \frac{\mathbf{q}^{\prime}_i {\mathbf{k}^{\prime}}_j^{\top}}{\sqrt{d_k}} \quad (1 \le i \le m, 1 \le j \le n)$$
+$$S_{ij} = \frac{\mathbf{q}_i \mathbf{k}_j^{\top}}{\sqrt{d_k}} + \mathbf{c}_{q,i} A \mathbf{c}_{k,j}^{\top} = \frac{\mathbf{q}_i \mathbf{k}_j^{\top} + \mathbf{c}_{q,i} \sqrt{d_k} \mathbf{l}_{l,j}^{\top}}{\sqrt{d_k}} = \frac{[\mathbf{q}_i; \mathbf{c}_{q,i}] [\mathbf{k}_j; \sqrt{d_k} \mathbf{l}_j]^{\top}}{\sqrt{d_k}} = \frac{\mathbf{q}^{\prime}_i {\mathbf{k}^{\prime}}_j^{\top}}{\sqrt{d_k}} \quad (1 \le i \le m, 1 \le j \le n)$$
 
 

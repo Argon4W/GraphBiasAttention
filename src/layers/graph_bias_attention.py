@@ -37,20 +37,21 @@ class GraphBiasAttention(nn.Module):
 		# groups of Grouped Query Attention.
 		self.num_group = num_head_query // num_head_key_value
 
-		# Query, Key, Value, Graph projections.
-		self.q_proj = nn.Linear(dim_hidden, num_head_query		* dim_head, bias = False) # (dim_hidden, num_head_query * dim_head)
-		self.k_proj = nn.Linear(dim_hidden, num_head_key_value	* dim_head, bias = False) # (dim_hidden, num_head_key_value * dim_head)
-		self.v_proj = nn.Linear(dim_hidden, num_head_key_value	* dim_head, bias = False) # (dim_hidden, num_head_key_value * dim_head)
+		# Gate, Query, Key, Value projections.
+		self.g_proj = nn.Linear(dim_hidden, num_head_query,					bias = False) # (dim_hidden, num_head_query)
+		self.q_proj = nn.Linear(dim_hidden, num_head_query		* dim_head,	bias = False) # (dim_hidden, num_head_query * dim_head)
+		self.k_proj = nn.Linear(dim_hidden, num_head_key_value	* dim_head,	bias = False) # (dim_hidden, num_head_key_value * dim_head)
+		self.v_proj = nn.Linear(dim_hidden, num_head_key_value	* dim_head,	bias = False) # (dim_hidden, num_head_key_value * dim_head)
 
 		# Init values of codebook and adjacent matrix.
-		Q = torch.randn(num_head_key_value, dim_codeword, dim_head)		* 0.02 # (num_head_key_value, dim_codeword, dim_head)
+		E = torch.randn(num_head_key_value, dim_codeword, dim_head)		* 0.02 # (num_head_key_value, dim_codeword, dim_head)
 		A = torch.randn(num_head_key_value, dim_codeword, dim_codeword)	* 0.02 # (num_head_key_value, dim_codeword, dim_codeword)
 
 		# Mask values of adjacent matrix.
 		M = torch.eye(dim_codeword, dtype=torch.bool) # (dim_codeword, dim_codeword)
 
 		# Codebook, adjacent matrix, and its mask.
-		self.Q = nn.Parameter	(Q) # (num_head_key_value,	dim_codeword, dim_head)
+		self.E = nn.Parameter	(E) # (num_head_key_value,	dim_codeword, dim_head)
 		self.A = nn.Parameter	(A) # (num_head_key_value,	dim_codeword, dim_codeword)
 		self.M = nn.Buffer		(M) # (						dim_codeword, dim_codeword)
 
@@ -58,12 +59,15 @@ class GraphBiasAttention(nn.Module):
 		self.q_norm = nn.RMSNorm(dim_head, eps = eps_norm)
 		self.k_norm = nn.RMSNorm(dim_head, eps = eps_norm)
 
+		# Gate activation.
+		self.act = nn.Sigmoid()
+
 		# Softmax and dropout.
 		self.softmax = nn.Softmax(dim = 3)
 		self.dropout = nn.Dropout(p = p_dropout)
 
 		# Output projection.
-		self.o_proj = nn.Linear(num_head_query * dim_head, dim_hidden, bias = False) # (num_head_query * dim_head, dim_hidden)
+		self.o_proj = nn.Linear(num_head_query * dim_head, dim_hidden,	bias = False) # (num_head_query * dim_head, dim_hidden)
 
 	def forward(
 			self,
@@ -80,37 +84,42 @@ class GraphBiasAttention(nn.Module):
 			torch.Tensor,	#	past_value	(num_batch, num_head_key_value, num_length_past + num_length_query, dim_head)
 		] | None
 	]:
-		# Project Query, Key, and Value.
+		# Project Gate, Query, Key, and Value.
+		g = self.g_proj(hidden_states) # (num_batch, num_length_query, num_head_query)
 		q = self.q_proj(hidden_states) # (num_batch, num_length_query, num_head_query		* dim_head)
 		k = self.k_proj(hidden_states) # (num_batch, num_length_query, num_head_key_value	* dim_head)
 		v = self.v_proj(hidden_states) # (num_batch, num_length_query, num_head_key_value	* dim_head)
 
-		# Split head dimensions.
-		q = einops.rearrange(q, 'b l (h d) -> b h l d', h = self.num_head_query)		# (num_batch, num_head_query,		num_length_query, dim_head)
-		k = einops.rearrange(k, 'b l (h d) -> b h l d', h = self.num_head_key_value)	# (num_batch, num_head_key_value,	num_length_query, dim_head)
-		v = einops.rearrange(v, 'b l (h d) -> b h l d', h = self.num_head_key_value)	# (num_batch, num_head_key_value,	num_length_query, dim_head)
+		# Apply gate activation.
+		g = self.act(g)
+
+		# Align gate and split head dimensions.
+		g = einops.rearrange(g, "b l h -> b h l 1")										# (num_batch, num_head_query,		num_length_query, 1)
+		q = einops.rearrange(q, "b l (h d) -> b h l d", h = self.num_head_query)		# (num_batch, num_head_query,		num_length_query, dim_head)
+		k = einops.rearrange(k, "b l (h d) -> b h l d", h = self.num_head_key_value)	# (num_batch, num_head_key_value,	num_length_query, dim_head)
+		v = einops.rearrange(v, "b l (h d) -> b h l d", h = self.num_head_key_value)	# (num_batch, num_head_key_value,	num_length_query, dim_head)
 
 		# Normalize Query and Key.
 		q = self.q_norm(q) # (num_batch, num_head_query,		num_length_query, dim_head)
 		k = self.k_norm(k) # (num_batch, num_head_key_value,	num_length_query, dim_head)
 
-		# Align the codebook and adjacency matrix with Key and Value.
-		Qq = einops.repeat		(self.Q, "h c d -> 1 (h g) d c", g = self.num_group)	# (1, num_head_query,		dim_head,		dim_codeword)
-		Qk = einops.rearrange	(self.Q, "h c d -> 1 h d c")							# (1, num_head_key_value,	dim_head,		dim_codeword)
-		At = einops.rearrange	(self.A, "h r c -> 1 h c r")							# (1, num_head_key_value,	dim_codeword,	dim_codeword)
+		# Align and transpose the codebook and adjacency matrix.
+		Eq = einops.repeat		(self.E, "h c d -> (h g) d c", g = self.num_group)	# (num_head_query,		dim_head,		dim_codeword)
+		Ek = einops.rearrange	(self.E, "h c d -> (h 1) d c")						# (num_head_key_value,	dim_head,		dim_codeword)
+		At = einops.rearrange	(self.A, "h r c -> (h 1) c r")						# (num_head_key_value,	dim_codeword,	dim_codeword)
 
-		# Clear the diagonal values of adjacency matrix.
-		At = At.masked_fill(self.M, value = 0.0)
+		# Clear the diagonal values of the transposed adjacency matrix.
+		At = At.masked_fill(self.M, value = 0.0) # (num_head_key_value, dim_codeword, dim_codeword)
 
 		# Get the squared L2 norm of Query, Key, and Codebook.
 		cq2 = q	.square().sum(3, keepdim = True) # (num_batch,	num_head_query,		num_length_query,	1)
 		ck2 = k	.square().sum(3, keepdim = True) # (num_batch,	num_head_key_value,	num_length_query,	1)
-		Qq2 = Qq.square().sum(2, keepdim = True) # (1,			num_head_query,		1,					dim_codeword)
-		Qk2 = Qk.square().sum(2, keepdim = True) # (1,			num_head_key_value,	1,					dim_codeword)
+		Eq2 = Eq.square().sum(1, keepdim = True) # (1,			num_head_query,		1,					dim_codeword)
+		Ek2 = Ek.square().sum(1, keepdim = True) # (1,			num_head_key_value,	1,					dim_codeword)
 
 		# Calculate squared Euclidean distances.
-		dcq = cq2 + Qq2 - 2 * torch.matmul(input = q, other = Qq) # (num_batch, num_head_query,		num_length_query, dim_codeword)
-		dck = ck2 + Qk2 - 2 * torch.matmul(input = k, other = Qk) # (num_batch, num_head_key_value,	num_length_query, dim_codeword)
+		dcq = cq2 + Eq2 - 2 * torch.matmul(input = q, other = Eq) # (num_batch, num_head_query,		num_length_query, dim_codeword)
+		dck = ck2 + Ek2 - 2 * torch.matmul(input = k, other = Ek) # (num_batch, num_head_key_value,	num_length_query, dim_codeword)
 
 		# Clamp distances to 0 and use float32 to numerical overflow and underflow.
 		dcq = dcq.clamp_min(0.0).float() # (num_batch, num_head_query,		num_length_query, dim_codeword)
@@ -127,7 +136,7 @@ class GraphBiasAttention(nn.Module):
 		)				# (num_batch,	num_head_key_value, num_length_query,	dim_codeword)
 
 		# Restore the scale of lookup.
-		lu = lu / self.scale
+		lu = lu / self.scale # (num_batch, num_head_key_value, num_length_query, dim_codeword)
 
 		# Apply rotary position embedding if specified.
 		if position_embedding is not None:
@@ -189,11 +198,11 @@ class GraphBiasAttention(nn.Module):
 		attention_weights = self.softmax(attention_weights).to(q.dtype)	# (num_batch, num_head_query, num_length_query, num_length_key_value)
 		attention_weights = self.dropout(attention_weights)				# (num_batch, num_head_query, num_length_query, num_length_key_value)
 
-		# Calculate the attention outputs.
+		# Calculate the attention outputs and apply per-head gate.
 		head_attention_outputs = torch.matmul(
 			input = attention_weights,	# (num_batch, num_head_query, num_length_query,		num_length_key_value)
 			other = v					# (num_batch, num_head_query, num_length_key_value,	dim_head)
-		)								# (num_batch, num_head_query, num_length_query,		dim_head)
+		) * g							# (num_batch, num_head_query, num_length_query,		dim_head)
 
 		# Transpose and aggregate head dimensions for output projection.
 		head_attention_outputs = einops.rearrange(head_attention_outputs, "b h l d -> b l (h d)") # (num_batch, num_length_query, num_head_query * dim_head)

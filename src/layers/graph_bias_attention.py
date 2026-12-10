@@ -208,7 +208,7 @@ class GraphBiasAttention(nn.Module):
 		head_attention_outputs = einops.rearrange(head_attention_outputs, "b h l d -> b l (h d)") # (num_batch, num_length_query, num_head_query * dim_head)
 
 		# Project Output.
-		attention_outputs = self.o_proj(head_attention_outputs)
+		attention_outputs = self.o_proj(head_attention_outputs) # (num_batch, num_length_query, dim_hidden)
 
 		# Return Key Value if specified.
 		if return_past_key_values:

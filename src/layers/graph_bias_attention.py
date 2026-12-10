@@ -25,21 +25,21 @@ class GraphBiasAttention(nn.Module):
 		# Must be divisible.
 		assert num_head_attention % num_head_key_value == 0
 
-		# Scale to prevent softmax saturation.
-		self.scale = dim_head ** -0.5 # 1 / sqrt(dim_hrad)
-
-		# Temperature of the codeword softmax.
-		self.temp_codeword = temp_codeword
+		# Count of groups of Grouped Query Attention.
+		self.num_group = num_head_attention // num_head_key_value
 
 		# Attention heads.
 		self.num_head_attention = num_head_attention
 		self.num_head_key_value = num_head_key_value
 
-		# Count of groups of Grouped Query Attention.
-		self.num_group = num_head_attention // num_head_key_value
-
 		# The size of the sliding window.
 		self.size_sliding_window = size_sliding_window
+
+		# Temperature of the codeword softmax.
+		self.temp_codeword = temp_codeword
+
+		# Scale to prevent softmax saturation.
+		self.scale = dim_head ** -0.5  # 1 / sqrt(dim_hrad)
 
 		# Gate, Query, Key, Value projections.
 		self.g_proj = nn.Linear(dim_hidden, num_head_attention,				bias = False) # (dim_hidden, num_head_attention)
@@ -84,8 +84,8 @@ class GraphBiasAttention(nn.Module):
 		torch.Tensor,		# attention_outputs	(num_batch, num_length_query, dim_hidden)
 		torch.Tensor,		# attention_weights	(num_batch, num_head_attention, num_length_query, num_length_key_value)
 		tuple[				# past_key_values:
-			torch.Tensor,	#	past_key	(num_batch, num_head_key_value, num_length_past + num_length_query, dim_head + dim_codeword)
-			torch.Tensor,	#	past_value	(num_batch, num_head_key_value, num_length_past + num_length_query, dim_head)
+			torch.Tensor,	#	past_key	(num_batch, num_head_key_value, num_length_past + num_length_query or size_sliding_window, dim_head + dim_codeword)
+			torch.Tensor,	#	past_value	(num_batch, num_head_key_value, num_length_past + num_length_query or size_sliding_window, dim_head)
 		] | None
 	]:
 		# Project Gate, Query, Key, and Value.
@@ -216,8 +216,8 @@ class GraphBiasAttention(nn.Module):
 
 		# Truncate the key Value the sliding window size is specified.
 		if self.size_sliding_window is not None:
-			now_k = now_k[:, :, -self.size_sliding_window :, :]
-			now_v = now_v[:, :, -self.size_sliding_window :, :]
+			now_k = now_k[:, :, -self.size_sliding_window :, :] # (num_batch, num_head_key_value, size_sliding_window dim_head + dim_codeword)
+			now_v = now_v[:, :, -self.size_sliding_window :, :] # (num_batch, num_head_key_value, size_sliding_window, dim_head + dim_codeword)
 
 		# Return Key Value if specified.
 		if return_past_key_values:
@@ -225,8 +225,8 @@ class GraphBiasAttention(nn.Module):
 				attention_outputs, # (num_batch, num_length_query, dim_hidden)
 				attention_weights, # (num_batch, num_head_attention, num_length_query, num_length_key_value)
 				(
-					now_k,	# (num_batch, num_head_key_value, num_length_past + num_length_query, dim_head + dim_codeword)
-					now_v	# (num_batch, num_head_key_value, num_length_past + num_length_query, dim_head)
+					now_k,	# (num_batch, num_head_key_value, num_length_past + num_length_query or size_sliding_window, dim_head + dim_codeword)
+					now_v	# (num_batch, num_head_key_value, num_length_past + num_length_query or size_sliding_window, dim_head)
 				)
 			)
 

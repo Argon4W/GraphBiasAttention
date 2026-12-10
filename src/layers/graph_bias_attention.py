@@ -114,8 +114,8 @@ class GraphBiasAttention(nn.Module):
 		# Get the squared L2 norm of Query, Key, and Codebook.
 		cq2 = q	.square().sum(3, keepdim = True) # (num_batch,	num_head_query,		num_length_query,	1)
 		ck2 = k	.square().sum(3, keepdim = True) # (num_batch,	num_head_key_value,	num_length_query,	1)
-		Eq2 = Eq.square().sum(1, keepdim = True) # (1,			num_head_query,		1,					dim_codeword)
-		Ek2 = Ek.square().sum(1, keepdim = True) # (1,			num_head_key_value,	1,					dim_codeword)
+		Eq2 = Eq.square().sum(1, keepdim = True) # (			num_head_query,		1,					dim_codeword)
+		Ek2 = Ek.square().sum(1, keepdim = True) # (			num_head_key_value,	1,					dim_codeword)
 
 		# Calculate squared Euclidean distances.
 		dcq = cq2 + Eq2 - 2 * torch.matmul(input = q, other = Eq) # (num_batch, num_head_query,		num_length_query, dim_codeword)
